@@ -4,14 +4,19 @@ export const BACKUP_SCHEMA_VERSION = 1 as const
 export type ImportOrigin = "extension" | "paste" | "file" | "demo"
 export type CourseStatus = "cursando" | "aprobado" | "desaprobado" | "retirado"
 export type EvaluationState = "registrada" | "NSP" | "SD" | "pendiente"
-export type FormulaOrigin = "oficial" | "plantilla" | "personalizada"
+export type FormulaOrigin = "oficial" | "plantilla" | "personalizada" | "intralu"
 export type RoundingRule = "none" | "nearest" | "floor" | "ceil"
 
 export interface ImportedEvaluation {
   codigo: string
   tipo?: string
+  etiquetaLegible?: string
+  camnot?: number
   nota: number | null
   estado: EvaluationState
+  fechaRegistroActa?: string
+  reclamo?: number | null
+  flgnot?: boolean
 }
 
 export interface ImportedSchedule {
@@ -29,10 +34,29 @@ export interface ImportedCourse {
   creditos: number
   docente?: string
   estado: CourseStatus
+  tipo?: string
+  condicion?: string
   horario?: ImportedSchedule[]
   evaluaciones: ImportedEvaluation[]
   notaFinal?: number | null
+  notaDecimalPeriodo?: number | null
   notaSustitutorio?: number | null
+  asistencia?: { cantidadClases: number; cantidadClasesRegistradas: number; cantidadAsistencias: number }
+  rawFormulas?: { practicas?: string; teoria?: string; laboratorio?: string }
+}
+
+export interface PeriodKpis {
+  meritoEspecialidad?: string
+  promedioPeriodo?: number | null
+  creditosLlevados?: number | null
+  creditosAcumulados?: number | null
+  creditosEgreso?: number | null
+}
+
+export interface WeeklyScheduleBlock extends ImportedSchedule {
+  codigoCurso: string
+  seccion?: string
+  tipoSesion?: string
 }
 
 export interface ImportedPeriod {
@@ -41,12 +65,16 @@ export interface ImportedPeriod {
   creditos?: number
   promedioPeriodo?: number | null
   promedioAcumulado?: number | null
+  kpis?: PeriodKpis
+  horarioSemanal?: WeeklyScheduleBlock[]
+  warningCount?: number
 }
 
 export interface ImportPayload {
   schemaVersion: typeof IMPORT_SCHEMA_VERSION
   origen: ImportOrigin
   fechaCaptura: string
+  periodoActual?: string
   facultad?: string
   especialidad?: string
   plan?: string
@@ -77,6 +105,7 @@ export interface CourseFormula {
   origen: FormulaOrigin
   sistema: string
   componentes: FormulaComponent[]
+  rawFormulas?: { practicas?: string; teoria?: string; laboratorio?: string }
   sustitutorio: {
     habilitado: boolean
     reemplazaCodigos: string[]
@@ -144,7 +173,18 @@ function parseEvaluation(value: unknown): ImportedEvaluation | undefined {
   if (nota !== null && (nota < 0 || nota > 20)) return undefined
   const normalizedState: EvaluationState =
     estado === "NSP" || estado === "SD" || estado === "pendiente" ? estado : "registrada"
-  return { codigo: normalizeCourseCode(codigo), nota, estado: normalizedState, tipo: text(value.tipo) }
+  const camnot = finiteNumber(value.camnot)
+  if (camnot !== undefined && (!Number.isInteger(camnot) || camnot < 1 || camnot > 20)) return undefined
+  const reclamo = value.reclamo === null ? null : finiteNumber(value.reclamo)
+  if (reclamo !== undefined && reclamo !== null && (reclamo < 0 || reclamo > 20)) return undefined
+  return {
+    codigo: normalizeCourseCode(codigo), nota, estado: normalizedState, tipo: text(value.tipo),
+    etiquetaLegible: text(value.etiquetaLegible),
+    ...(camnot !== undefined ? { camnot } : {}),
+    ...(typeof value.fechaRegistroActa === "string" ? { fechaRegistroActa: value.fechaRegistroActa } : {}),
+    ...(reclamo !== undefined ? { reclamo } : {}),
+    ...(typeof value.flgnot === "boolean" ? { flgnot: value.flgnot } : {}),
+  }
 }
 
 function parseCourse(value: unknown): ImportedCourse | undefined {
@@ -175,10 +215,20 @@ function parseCourse(value: unknown): ImportedCourse | undefined {
     : undefined
   const cursoId = finiteNumber(value.cursoId)
   const notaFinal = value.notaFinal === null ? null : finiteNumber(value.notaFinal)
+  const notaDecimalPeriodo = value.notaDecimalPeriodo === null ? null : finiteNumber(value.notaDecimalPeriodo)
   const notaSustitutorio = value.notaSustitutorio === null ? null : finiteNumber(value.notaSustitutorio)
+  const attendance = isRecord(value.asistencia) && [value.asistencia.cantidadClases, value.asistencia.cantidadClasesRegistradas, value.asistencia.cantidadAsistencias].every((item) => Number.isInteger(item) && Number(item) >= 0)
+    ? { cantidadClases: Number(value.asistencia.cantidadClases), cantidadClasesRegistradas: Number(value.asistencia.cantidadClasesRegistradas), cantidadAsistencias: Number(value.asistencia.cantidadAsistencias) }
+    : undefined
+  const rawFormulas = isRecord(value.rawFormulas) ? {
+    ...(typeof value.rawFormulas.practicas === "string" && value.rawFormulas.practicas.length <= 2000 ? { practicas: value.rawFormulas.practicas } : {}),
+    ...(typeof value.rawFormulas.teoria === "string" && value.rawFormulas.teoria.length <= 2000 ? { teoria: value.rawFormulas.teoria } : {}),
+    ...(typeof value.rawFormulas.laboratorio === "string" && value.rawFormulas.laboratorio.length <= 2000 ? { laboratorio: value.rawFormulas.laboratorio } : {}),
+  } : undefined
   if (
     (cursoId !== undefined && (!Number.isInteger(cursoId) || cursoId <= 0)) ||
     (notaFinal !== undefined && notaFinal !== null && (notaFinal < 0 || notaFinal > 20)) ||
+    (notaDecimalPeriodo !== undefined && notaDecimalPeriodo !== null && (notaDecimalPeriodo < 0 || notaDecimalPeriodo > 20)) ||
     (notaSustitutorio !== undefined && notaSustitutorio !== null && (notaSustitutorio < 0 || notaSustitutorio > 20))
   ) return undefined
 
@@ -190,10 +240,15 @@ function parseCourse(value: unknown): ImportedCourse | undefined {
     creditos,
     docente: text(value.docente),
     estado: estado as CourseStatus,
+    tipo: text(value.tipo),
+    condicion: text(value.condicion),
     ...(schedule ? { horario: schedule } : {}),
     evaluaciones: evaluations,
     ...(notaFinal !== undefined ? { notaFinal } : {}),
+    ...(notaDecimalPeriodo !== undefined ? { notaDecimalPeriodo } : {}),
     ...(notaSustitutorio !== undefined ? { notaSustitutorio } : {}),
+    ...(attendance ? { asistencia: attendance } : {}),
+    ...(Object.keys(rawFormulas ?? {}).length ? { rawFormulas } : {}),
   }
 }
 
@@ -215,6 +270,7 @@ export function validateImportPayload(input: unknown): ValidationResult<ImportPa
   }
 
   const errors: string[] = []
+  const requestedCurrentPeriod = text(input.periodoActual)
   const periodos = input.periodos.flatMap((rawPeriod, periodIndex) => {
     if (!isRecord(rawPeriod) || !text(rawPeriod.periodo) || !Array.isArray(rawPeriod.cursos)) {
       errors.push(`El periodo ${periodIndex + 1} no tiene el formato esperado.`)
@@ -228,15 +284,33 @@ export function validateImportPayload(input: unknown): ValidationResult<ImportPa
     const creditos = finiteNumber(rawPeriod.creditos)
     const promedioPeriodo = rawPeriod.promedioPeriodo === null ? null : finiteNumber(rawPeriod.promedioPeriodo)
     const promedioAcumulado = rawPeriod.promedioAcumulado === null ? null : finiteNumber(rawPeriod.promedioAcumulado)
+    const rawKpis = isRecord(rawPeriod.kpis) ? rawPeriod.kpis : undefined
+    const kpis = rawKpis ? {
+      meritoEspecialidad: text(rawKpis.meritoEspecialidad),
+      promedioPeriodo: rawKpis.promedioPeriodo === null ? null : finiteNumber(rawKpis.promedioPeriodo),
+      creditosLlevados: rawKpis.creditosLlevados === null ? null : finiteNumber(rawKpis.creditosLlevados),
+      creditosAcumulados: rawKpis.creditosAcumulados === null ? null : finiteNumber(rawKpis.creditosAcumulados),
+      creditosEgreso: rawKpis.creditosEgreso === null ? null : finiteNumber(rawKpis.creditosEgreso),
+    } : undefined
+    const horarioSemanal = Array.isArray(rawPeriod.horarioSemanal) ? rawPeriod.horarioSemanal.flatMap((rawBlock) => {
+      if (!isRecord(rawBlock) || !text(rawBlock.codigoCurso)) return []
+      return [{ codigoCurso: normalizeCourseCode(text(rawBlock.codigoCurso)!), seccion: text(rawBlock.seccion), dia: text(rawBlock.dia), horaInicio: text(rawBlock.horaInicio), horaFin: text(rawBlock.horaFin), aula: text(rawBlock.aula), tipoSesion: text(rawBlock.tipoSesion) }]
+    }) : undefined
     return [{
       periodo: text(rawPeriod.periodo)!,
       cursos,
       ...(creditos !== undefined ? { creditos } : {}),
       ...(promedioPeriodo !== undefined ? { promedioPeriodo } : {}),
       ...(promedioAcumulado !== undefined ? { promedioAcumulado } : {}),
+      ...(kpis ? { kpis } : {}),
+      ...(horarioSemanal ? { horarioSemanal } : {}),
+      ...(Number.isInteger(rawPeriod.warningCount) && Number(rawPeriod.warningCount) >= 0 ? { warningCount: Number(rawPeriod.warningCount) } : {}),
     }]
   })
   if (errors.length) return { ok: false, errors }
+  if (requestedCurrentPeriod && !periodos.some((period) => period.periodo === requestedCurrentPeriod)) {
+    return { ok: false, errors: ["El periodo actual no está presente en los datos importados."] }
+  }
 
   return {
     ok: true,
@@ -245,6 +319,7 @@ export function validateImportPayload(input: unknown): ValidationResult<ImportPa
       schemaVersion: IMPORT_SCHEMA_VERSION,
       origen: origen as ImportOrigin,
       fechaCaptura,
+      ...(requestedCurrentPeriod ? { periodoActual: requestedCurrentPeriod } : {}),
       facultad: text(input.facultad),
       especialidad: text(input.especialidad),
       plan: text(input.plan),
@@ -256,7 +331,7 @@ export function validateImportPayload(input: unknown): ValidationResult<ImportPa
 export function validateFormula(input: unknown): CourseFormula | undefined {
   if (!isRecord(input)) return undefined
   if (!text(input.codigoCurso) || !text(input.version) || !text(input.sistema) || !Array.isArray(input.componentes)) return undefined
-  if (!["oficial", "plantilla", "personalizada"].includes(String(input.origen))) return undefined
+  if (!["oficial", "plantilla", "personalizada", "intralu"].includes(String(input.origen))) return undefined
   const escalaMax = finiteNumber(input.escalaMax)
   const notaMinimaAprobatoria = finiteNumber(input.notaMinimaAprobatoria)
   if (!escalaMax || escalaMax <= 0 || notaMinimaAprobatoria === undefined || notaMinimaAprobatoria < 0 || notaMinimaAprobatoria > escalaMax || input.componentes.length === 0) return undefined
@@ -298,6 +373,13 @@ export function validateFormula(input: unknown): CourseFormula | undefined {
     ...(finiteNumber(input.cursoId) !== undefined ? { cursoId: finiteNumber(input.cursoId) } : {}),
     codigoCurso: normalizeCourseCode(text(input.codigoCurso)!),
     version: text(input.version)!, origen, sistema: text(input.sistema)!, componentes,
+    ...(isRecord(input.rawFormulas) ? {
+      rawFormulas: {
+        ...(typeof input.rawFormulas.practicas === "string" ? { practicas: input.rawFormulas.practicas } : {}),
+        ...(typeof input.rawFormulas.teoria === "string" ? { teoria: input.rawFormulas.teoria } : {}),
+        ...(typeof input.rawFormulas.laboratorio === "string" ? { laboratorio: input.rawFormulas.laboratorio } : {}),
+      },
+    } : {}),
     sustitutorio: { habilitado: input.sustitutorio.habilitado, reemplazaCodigos, soloSiMejora: input.sustitutorio.soloSiMejora },
     notaMinimaAprobatoria,
     reglaRedondeoFinal: typeof input.reglaRedondeoFinal === "string" && ["none", "nearest", "floor", "ceil"].includes(input.reglaRedondeoFinal)

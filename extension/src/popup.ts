@@ -1,20 +1,56 @@
 declare const chrome: any
 
 const statusNode = document.querySelector<HTMLElement>("#status")!
-document.querySelector<HTMLButtonElement>("#read")!.addEventListener("click", () => {
-  statusNode.textContent = "Comprobando la pestaña activa…"
+const readButton = document.querySelector<HTMLButtonElement>("#read")!
+const cancelButton = document.querySelector<HTMLButtonElement>("#cancel")!
+let activeRequestId: string | null = null
+
+function downloadPayload(payload: unknown) {
+  const serialized = JSON.stringify(payload, null, 2) ?? "null"
+  const url = URL.createObjectURL(new Blob([serialized], { type: "application/json" }))
+  const anchor = document.createElement("a")
+  anchor.href = url
+  anchor.download = "venus-notas-intralu.json"
+  anchor.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+readButton.addEventListener("click", () => {
+  readButton.disabled = true
+  statusNode.textContent = "Comprobando Intralú y permiso opcional…"
   chrome.tabs.query({ active: true, lastFocusedWindow: true }, (tabs: Array<{ url?: string }>) => {
-    if (!tabs[0]?.url?.startsWith("https://alumnos.uni.edu.pe/")) {
+    if (!tabs[0]?.url?.startsWith("https://alumnos.uni.edu.pe/informacion-academica/cursos")) {
       statusNode.textContent = "Abre la página de cursos de Intralú en esta pestaña."
+      readButton.disabled = false
       return
     }
     chrome.permissions.request({ origins: ["https://alumnos.uni.edu.pe/*"] }, (granted: boolean) => {
-      if (!granted) { statusNode.textContent = "No se concedió permiso para esta acción."; return }
-      chrome.runtime.sendMessage({ type: "READ_ACTIVE_INTRALU" }, (result: { message?: string; status?: string } | undefined) => {
-        statusNode.textContent = result?.message ?? (result?.status === "pending-real-mapping" ? "Adaptador pendiente de mapeo real." : "No se pudo comprobar la pestaña.")
+      if (!granted) {
+        statusNode.textContent = "No se concedió el permiso opcional para alumnos.uni.edu.pe."
+        readButton.disabled = false
+        return
+      }
+      activeRequestId = crypto.randomUUID()
+      cancelButton.hidden = false
+      statusNode.textContent = "Leyendo el periodo actual en la pestaña de Intralú…"
+      chrome.runtime.sendMessage({ type: "DOWNLOAD_ACTIVE_INTRALU", requestId: activeRequestId }, (result: { ok?: boolean; payload?: unknown; message?: string } | undefined) => {
+        if (chrome.runtime.lastError) statusNode.textContent = "No se pudo contactar el adaptador de Intralú."
+        else if (result?.ok && result.payload) {
+          downloadPayload(result.payload)
+          statusNode.textContent = "Se descargó el JSON local del periodo actual."
+        } else statusNode.textContent = result?.message ?? "No se pudo completar la lectura."
+        activeRequestId = null
+        cancelButton.hidden = true
+        readButton.disabled = false
       })
     })
   })
+})
+
+cancelButton.addEventListener("click", () => {
+  if (!activeRequestId) return
+  statusNode.textContent = "Cancelando lectura…"
+  chrome.runtime.sendMessage({ type: "CANCEL_POPUP_IMPORT", requestId: activeRequestId })
 })
 
 document.querySelector<HTMLButtonElement>("#demo")!.addEventListener("click", () => {
@@ -24,11 +60,6 @@ document.querySelector<HTMLButtonElement>("#demo")!.addEventListener("click", ()
     fechaCaptura: new Date().toISOString(),
     periodos: [{ periodo: "2026-I · demostración", cursos: [{ codigoCurso: "DEMO101", nombre: "Curso de demostración", creditos: 3, estado: "cursando", evaluaciones: [{ codigo: "EP", nota: 12, estado: "registrada" }, { codigo: "EF", nota: null, estado: "pendiente" }] }] }],
   }
-  const url = URL.createObjectURL(new Blob([JSON.stringify(sample, null, 2)], { type: "application/json" }))
-  const anchor = document.createElement("a")
-  anchor.href = url
-  anchor.download = "venus-notas-demo.json"
-  anchor.click()
-  URL.revokeObjectURL(url)
+  downloadPayload(sample)
   statusNode.textContent = "Se descargó un archivo sintético de demostración. No contiene datos de Intralú."
 })

@@ -1,30 +1,57 @@
-# Venus Notas · extensión de desarrollo
+# Venus Notas: extensión para Intralú
 
-La extensión ofrece el punto de entrada explícito para conectar Intralú con el simulador local de Venus. El adaptador real está pendiente del mapeo de la página autenticada; el código actual no inspecciona su DOM ni produce datos académicos de producción.
+La extensión MV3 inicia la lectura solo después de una acción explícita. El adaptador procesa la pestaña autenticada de Intralú en el mundo aislado de Chrome y devuelve a Venus únicamente campos académicos permitidos. Venus guarda la importación en IndexedDB local; no envía notas ni datos personales a su backend, Supabase o servicios de IA.
 
 ## Permisos
 
-- `activeTab`: limita la comprobación a la pestaña activa después de abrir el popup.
-- `scripting`: reservado para el adaptador cuando exista un mapeo aprobado; no se inyecta código en la página en esta versión.
-- `optional_host_permissions` para `https://alumnos.uni.edu.pe/*`: se solicita solo después de pulsar **Vincular ahora** en el popup.
-- `externally_connectable`: solo `https://venus.leaduni.org/*` y `http://localhost:3000/*`. No se incluyen dominios Vercel de vista previa.
+- `activeTab`: permite que el popup compruebe la pestaña activa tras un clic.
+- `scripting`: inyecta el adaptador en una pestaña de Intralú después de que el estudiante inicia el vínculo desde Venus.
+- `optional_host_permissions` para `https://alumnos.uni.edu.pe/*`: se solicita desde el popup tras el clic. Autoriza únicamente la pestaña de Intralú necesaria para la lectura same-origin.
+- `externally_connectable`: restringido a `https://venus.leaduni.org/*` y `http://localhost:3000/*`. No admite previews `*.vercel.app` ni otros orígenes.
+- No se solicitan permisos `cookies`, `storage` ni `tabs`; no se necesita acceso global a sitios.
 
-No se usa permiso `tabs`, `cookies`, almacenamiento de sesión ni acceso global a sitios. No se solicitan ni leen contraseñas, tokens, cookies, DNI, direcciones, teléfonos o correos.
+La petición same-origin usa la sesión que ya existe en la pestaña. Si encuentra `XSRF-TOKEN` o una meta `csrf-token`, el adaptador mantiene ese valor solo en memoria para la petición; nunca lo devuelve, registra ni persiste. No solicita contraseñas, DNI, correo ni información de contacto. La lista blanca descarta `nrodoc`, `anonimo`, `examen` y campos no reconocidos.
 
-## Compilar y cargar
+## Build y carga local
 
-Desde `extension/`, ejecutar `npm ci` y `npm run build`. El script copia el contrato TypeScript canónico de `frontend/src/lib/notas/contracts.ts`, compila la extensión y crea `dist/`. En Chrome abre `chrome://extensions`, habilita **Modo de desarrollador**, selecciona **Cargar descomprimida** y elige `extension/dist`.
+Desde PowerShell, en la raíz del repositorio:
 
-## Flujo actual
+```powershell
+Set-Location extension
+npm run build
+```
 
-El popup solo comprueba la pestaña activa luego de un clic. Para la página de Intralú devuelve **adaptador pendiente de mapeo real**. No se automatiza navegación ni lectura en segundo plano. El fixture de demostración vive en Venus y está rotulado en pantalla como dato de demostración; no representa una importación real de Intralú.
+El build sincroniza el contrato desde `frontend/src/lib/notas/contracts.ts`, compila TypeScript y genera `extension/dist/`. Para cargarlo:
 
-## Mapeo real pendiente
+1. Abre `chrome://extensions`.
+2. Activa **Modo de desarrollador**.
+3. Pulsa **Cargar descomprimida** y selecciona `extension/dist`.
+4. Abre los detalles de Venus Notas y copia el ID asignado por Chrome.
+5. En el entorno local de Venus define `NEXT_PUBLIC_VENUS_NOTAS_EXTENSION_ID` con ese ID y reinicia Next.js.
 
-Con Intralú abierto manualmente, usa las herramientas del navegador para inspeccionar **solo la estructura académica** de `/informacion-academica/cursos`. Comparte un fragmento anonimizado que incluya:
+En una instalación de producción el ID debe corresponder a la extensión publicada y permitida por la política de Chrome. No configures IDs de terceros ni publiques el ID de desarrollo como si fuera el de producción.
 
-1. Encabezados de tabla o nombres de claves JSON para periodo, código, curso, créditos, sección, estado y evaluaciones.
-2. Un solo curso sintético con nombres reemplazados por `CURSO DEMO`, código de ejemplo y notas inventadas.
-3. El HTML de ese elemento con atributos personales, enlaces de sesión, valores de formularios, correos, identificadores de usuario y tokens eliminados.
+## Importación
 
-No compartas contraseñas, cookies, `Authorization`, tokens, DNI, nombres reales ni respuestas de red completas. Ese fragmento permite implementar y revisar `src/adapters/intralu.ts` sin afirmar selectores que todavía no se han verificado.
+1. Inicia sesión manualmente en `https://alumnos.uni.edu.pe/informacion-academica/cursos`.
+2. Desde el popup puedes pulsar **Leer y descargar JSON local** para el periodo actual; el popup ofrece cancelar la lectura activa.
+3. Para importar el periodo actual y el historial, abre Venus `/notas`, **Vincular Intralú** y pulsa **Vincular ahora**. Si falta permiso, el popup lo solicita tras el clic y luego puedes volver a Venus.
+4. Revisa el diff local antes de confirmar la fusión. Cancelar detiene las peticiones activas.
+
+La extensión lee el HTML del listado, las evaluaciones y las estadísticas de asistencia con concurrencia máxima de dos cursos. Un error de detalle conserva la fila del curso y deja un warning; una sesión o validación CSRF expirada detiene el proceso. El modo demo es sintético y se selecciona por separado en Venus.
+
+## Pruebas con fixtures sintéticos
+
+Desde la carpeta `frontend/`, con las dependencias de desarrollo ya instaladas:
+
+```powershell
+npx vitest run ../extension/tests/intralu.test.ts
+```
+
+El fixture `tests/fixtures/intralu-courses.html` no contiene datos reales de alumnos. Las pruebas cubren KPI, nombre normalizado, horario con `rowspan`, lista blanca, respuestas 401/419 y cancelación. Las pruebas del parser AST y la fusión de datos están en `frontend/src/lib/notas/notas.test.ts`.
+
+## Pendientes de mapeo
+
+- `POST /informacion-academica/cursos/horarios` permanece opcional e inactivo: no se conoce su respuesta JSON. El horario importado procede únicamente de la tabla semanal del listado.
+- `camnot` está confirmado para evaluaciones `1..4` y `13..15`. En cursos con diez evaluaciones, el adaptador prioriza la descripción y usa `camnot` como respaldo; falta confirmar en Intralú el significado de `camnot` para `N5..N10`.
+- La etiqueta de reclamo es informativa. El reclamo no reemplaza la nota registrada.

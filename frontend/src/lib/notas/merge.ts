@@ -1,4 +1,4 @@
-import type { ImportDiff, ImportPayload, ImportedCourse } from "./contracts"
+import type { CourseSimulation, ImportDiff, ImportPayload, ImportedCourse } from "./contracts"
 
 const key = (periodo: string, code: string) => `${periodo}::${code}`
 
@@ -38,6 +38,12 @@ export function mergeImportWithLocalState(previous: ImportPayload | null, incomi
     periods.set(nextPeriod.periodo, { ...current, ...nextPeriod, cursos: [...courses.values()] })
   }
   return { payload: { ...incoming, periodos: [...periods.values()] }, diff }
+}
+
+export function mergeSimulationsWithLocalState(existing: CourseSimulation[], imported: CourseSimulation[] = []): CourseSimulation[] {
+  const simulations = new Map(existing.map((simulation) => [simulation.codigoCurso, simulation]))
+  for (const simulation of imported) simulations.set(simulation.codigoCurso, simulation)
+  return [...simulations.values()]
 }
 
 function mergeCourse(old: ImportedCourse, next: ImportedCourse): ImportedCourse {
