@@ -217,7 +217,7 @@ async def health():
     return {"status": "ok", "supabase": "ok"}
 
 # Importar Routers
-from app.routers import malla, usuarios, onboarding, dashboard, cursos, evaluaciones, services, recursos, chatbot, feedback, foro, dm, evaluaciones_calificables, notas, gamificacion, silabos_ruta, agenda, horarios, donaciones, admin_donaciones
+from app.routers import malla, usuarios, onboarding, dashboard, cursos, evaluaciones, services, recursos, chatbot, feedback, foro, dm, evaluaciones_calificables, notas, notas_formulas, gamificacion, silabos_ruta, agenda, horarios, donaciones, admin_donaciones
 
 app.include_router(malla.router, prefix="/api", tags=["malla"])
 app.include_router(usuarios.router, prefix="/api", tags=["usuarios"])
@@ -233,6 +233,7 @@ app.include_router(feedback.router, prefix="/api", tags=["feedback"])
 app.include_router(foro.router, prefix="/api", tags=["foro"])
 app.include_router(dm.router, prefix="/api", tags=["dm"])
 app.include_router(notas.router, prefix="/api", tags=["notas"])
+app.include_router(notas_formulas.router, prefix="/api", tags=["notas-formulas"])
 app.include_router(gamificacion.router, prefix="/api", tags=["gamificacion"])
 app.include_router(silabos_ruta.router, prefix="/api", tags=["silabos-ruta"])
 app.include_router(agenda.router, prefix="/api", tags=["agenda"])
