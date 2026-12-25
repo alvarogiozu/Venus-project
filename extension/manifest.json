@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Venus · Notas locales",
+  "version": "0.1.0",
+  "description": "Importación académica iniciada por el estudiante hacia Venus Notas.",
+  "permissions": ["activeTab", "scripting"],
+  "optional_host_permissions": ["https://alumnos.uni.edu.pe/*"],
+  "externally_connectable": {
+    "matches": ["https://venus.leaduni.org/*", "http://localhost:3000/*"]
+  },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "Venus Notas" }
+}
