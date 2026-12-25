@@ -38,7 +38,7 @@ function componentScore(course: ImportedCourse, formula: CourseFormula, componen
   const retained = eligible.filter((item) => !dropped.has(item.codigo))
   const denominator = retained.reduce((sum, item) => sum + item.ratio, 0) || retained.length
   const numerator = retained.reduce((sum, item) => sum + (item.score as number) * item.ratio, 0)
-  return denominator ? numerator / denominator : 0
+  return round(denominator ? numerator / denominator : 0, component.reglaRedondeoParcial ?? "none")
 }
 
 function score(course: ImportedCourse, formula: CourseFormula, hypothetical: Record<string, number>, maximum: boolean, substitute?: number): number {
@@ -69,7 +69,7 @@ export function simulateCourse(course: ImportedCourse, formula: CourseFormula, h
     let low = 0
     let high = formula.escalaMax
     const otherPending = Object.fromEntries(missing.slice(1).map((code) => [code, 0]))
-    for (let index = 0; index < 12; index += 1) {
+    for (let index = 0; index < 20; index += 1) {
       const middle = (low + high) / 2
       const trial = { ...otherPending, [missing[0]]: middle }
       if (round(score(course, formula, trial, false), formula.reglaRedondeoFinal) >= target) high = middle

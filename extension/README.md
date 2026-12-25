@@ -13,7 +13,7 @@ No se usa permiso `tabs`, `cookies`, almacenamiento de sesión ni acceso global 
 
 ## Compilar y cargar
 
-Desde `extension/`, ejecutar `npm run build`. El script copia el contrato TypeScript canónico de `frontend/src/lib/notas/contracts.ts`, compila la extensión y crea `dist/`. En Chrome abre `chrome://extensions`, habilita **Modo de desarrollador**, selecciona **Cargar descomprimida** y elige `extension/dist`.
+Desde `extension/`, ejecutar `npm ci` y `npm run build`. El script copia el contrato TypeScript canónico de `frontend/src/lib/notas/contracts.ts`, compila la extensión y crea `dist/`. En Chrome abre `chrome://extensions`, habilita **Modo de desarrollador**, selecciona **Cargar descomprimida** y elige `extension/dist`.
 
 ## Flujo actual
 

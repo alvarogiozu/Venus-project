@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node scripts/sync-contract.mjs && node ../frontend/node_modules/typescript/bin/tsc -p tsconfig.json && node scripts/copy-static.mjs"
+    "build": "node scripts/sync-contract.mjs && node scripts/compile.mjs && node scripts/copy-static.mjs"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
   }
 }
