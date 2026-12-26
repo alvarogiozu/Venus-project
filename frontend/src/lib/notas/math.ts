@@ -1,4 +1,4 @@
-import type { CourseFormula, ImportedCourse, RoundingRule } from "./contracts"
+import type { CourseFormula, CourseSimulation, ImportedCourse, RoundingRule } from "./contracts"
 import { evaluateExpression, expressionVariables } from "./expression"
 
 export interface SimulationResult {
@@ -56,7 +56,7 @@ function score(course: ImportedCourse, formula: CourseFormula, hypothetical: Rec
 
 function intraluScore(course: ImportedCourse, formula: CourseFormula, hypothetical: Record<string, number>, maximum: boolean, substitute?: number): number {
   const raw = formula.rawFormulas
-  if (!raw?.teoria && !raw?.laboratorio) return 0
+  if (!raw?.teoria && !raw?.laboratorio && !raw?.practicas) return 0
   const values: Record<string, number> = {}
   for (const evaluation of course.evaluaciones) {
     const score = hypothetical[evaluation.codigo] ?? evaluation.nota
@@ -74,8 +74,9 @@ function intraluScore(course: ImportedCourse, formula: CourseFormula, hypothetic
     return evaluateExpression(source, values)
   }
   try {
-    if (raw.practicas) values.PP = fillMissing(raw.practicas) ?? 0
-    if (raw.laboratorio) values.PL = fillMissing(raw.laboratorio) ?? 0
+    const truncate = (value: number, places: number) => Math.trunc((value + Number.EPSILON) * 10 ** places) / 10 ** places
+    if (raw.practicas) values.PP = truncate(fillMissing(raw.practicas) ?? 0, 3)
+    if (raw.laboratorio) values.PL = truncate(fillMissing(raw.laboratorio) ?? 0, 3)
     const evaluateFinal = () => fillMissing(raw.teoria) ?? values.PP ?? values.PL ?? 0
     const ordinary = evaluateFinal()
     if (substitute !== undefined && formula.sustitutorio.habilitado && formula.sustitutorio.reemplazaCodigos.length) {
@@ -83,16 +84,22 @@ function intraluScore(course: ImportedCourse, formula: CourseFormula, hypothetic
       values.EF = substitute
       const replaced = evaluateFinal()
       values.EF = saved
-      return Math.max(0, Math.min(formula.escalaMax, formula.sustitutorio.soloSiMejora ? Math.max(ordinary, replaced) : replaced))
+      return truncate(Math.max(0, Math.min(formula.escalaMax, formula.sustitutorio.soloSiMejora ? Math.max(ordinary, replaced) : replaced)), 1)
     }
-    return Math.max(0, Math.min(formula.escalaMax, ordinary))
+    return truncate(Math.max(0, Math.min(formula.escalaMax, ordinary)), 1)
   } catch {
     return 0
   }
 }
 
 export function createIntraluFormula(code: string, rawFormulas: NonNullable<ImportedCourse["rawFormulas"]>, hasSubstitute: boolean): CourseFormula {
-  const references = [...new Set([...(rawFormulas.practicas ? expressionVariables(rawFormulas.practicas) : []), ...(rawFormulas.teoria ? expressionVariables(rawFormulas.teoria) : []), ...(rawFormulas.laboratorio ? expressionVariables(rawFormulas.laboratorio) : [])])].filter((item) => !["PP", "PL", "PT"].includes(item))
+  let references: string[] = []
+  let interpretationError: string | undefined
+  try {
+    references = [...new Set([...(rawFormulas.practicas ? expressionVariables(rawFormulas.practicas) : []), ...(rawFormulas.teoria ? expressionVariables(rawFormulas.teoria) : []), ...(rawFormulas.laboratorio ? expressionVariables(rawFormulas.laboratorio) : [])])].filter((item) => !["PP", "PL", "PT"].includes(item))
+  } catch (error) {
+    interpretationError = error instanceof Error ? error.message : "No se pudo interpretar la fórmula importada."
+  }
   const components = references.length
     ? references.map((item, index) => ({ codigo: item, nombre: item, tipo: item.startsWith("N") ? "practica" : "examen", peso: index === 0 ? 100 : 0 }))
     : [{ codigo: "INTRALU", nombre: "Fórmula importada", tipo: "evaluacion", peso: 100 }]
@@ -103,6 +110,7 @@ export function createIntraluFormula(code: string, rawFormulas: NonNullable<Impo
     sistema: "Intralú",
     componentes: components,
     rawFormulas,
+    ...(interpretationError ? { interpretationError } : {}),
     sustitutorio: { habilitado: hasSubstitute, reemplazaCodigos: hasSubstitute ? ["EF"] : [], soloSiMejora: true },
     notaMinimaAprobatoria: 10.5,
     reglaRedondeoFinal: "nearest",
@@ -110,7 +118,18 @@ export function createIntraluFormula(code: string, rawFormulas: NonNullable<Impo
   }
 }
 
+export function resolveCourseFormula(course: ImportedCourse, formulas: CourseFormula[], saved?: CourseSimulation): CourseFormula | undefined {
+  if (saved?.formula.origen === "personalizada") return saved.formula
+  if (course.rawFormulas) return createIntraluFormula(course.codigoCurso, course.rawFormulas, course.evaluaciones.some((item) => item.codigo === "ES"))
+  return formulas.find((item) => item.codigoCurso === course.codigoCurso) ?? saved?.formula
+}
+
 export function simulateCourse(course: ImportedCourse, formula: CourseFormula, hypothetical: Record<string, number> = {}, target = formula.notaMinimaAprobatoria): SimulationResult {
+  if (formula.interpretationError) {
+    const official = course.notaDecimalPeriodo ?? course.notaFinal ?? null
+    const finalGrade = official ?? 0
+    return { current: official, projected: finalGrade, maximum: finalGrade, withSubstitute: finalGrade, substituteUsed: false, requiredCode: null, required: null, achievable: official !== null && official >= target, finalGrade, passed: official !== null && official >= target }
+  }
   if (formula.rawFormulas) {
     return simulateIntraluCourse(course, formula, hypothetical, target)
   }
@@ -148,11 +167,13 @@ function simulateIntraluCourse(course: ImportedCourse, formula: CourseFormula, h
   const raw = formula.rawFormulas!
   const actual = course.notaDecimalPeriodo ?? course.notaFinal
   const ordinary = intraluScore(course, formula, hypothetical, false)
-  const substitute = hypothetical.ES ?? hypothetical.SUST ?? course.evaluaciones.find((item) => item.codigo === "ES")?.nota ?? course.notaSustitutorio ?? undefined
+  const officialSubstitute = course.evaluaciones.find((item) => item.codigo === "ES")?.nota
+  const substitute = hypothetical.ES ?? hypothetical.SUST ?? (officialSubstitute && officialSubstitute > 0 ? officialSubstitute : undefined) ?? course.notaSustitutorio ?? undefined
   const withSubstitute = substitute === undefined ? ordinary : intraluScore(course, formula, hypothetical, false, substitute)
   const final = substitute === undefined ? ordinary : formula.sustitutorio.soloSiMejora ? Math.max(ordinary, withSubstitute) : withSubstitute
   const references = [...new Set([...(raw.practicas ? expressionVariables(raw.practicas) : []), ...(raw.teoria ? expressionVariables(raw.teoria) : []), ...(raw.laboratorio ? expressionVariables(raw.laboratorio) : [])])].filter((item) => !["PP", "PL", "PT"].includes(item))
   const missing = references.filter((code) => !course.evaluaciones.some((item) => item.codigo === code && item.nota !== null) && hypothetical[code] === undefined)
+  if (formula.sustitutorio.habilitado && !course.evaluaciones.some((item) => item.codigo === "ES" && item.nota !== null) && hypothetical.ES === undefined && !missing.includes("ES")) missing.push("ES")
   const maximum = intraluScore(course, formula, {}, true, formula.sustitutorio.habilitado ? formula.escalaMax : undefined)
   const required = missing.length ? (() => {
     let low = 0
@@ -160,22 +181,24 @@ function simulateIntraluCourse(course: ImportedCourse, formula: CourseFormula, h
     const baseline = Object.fromEntries(missing.slice(1).map((code) => [code, 0]))
     for (let iteration = 0; iteration < 20; iteration += 1) {
       const middle = (low + high) / 2
-      if (intraluScore(course, formula, { ...baseline, [missing[0]]: middle }, false) >= target) high = middle
+      const trial = { ...baseline, [missing[0]]: middle }
+      if (intraluScore(course, formula, trial, false, trial.ES ?? trial.SUST) >= target) high = middle
       else low = middle
     }
-    return intraluScore(course, formula, { ...baseline, [missing[0]]: formula.escalaMax }, false) >= target ? Math.ceil(high * 100) / 100 : null
+    const maximumTrial = { ...baseline, [missing[0]]: formula.escalaMax }
+    return intraluScore(course, formula, maximumTrial, false, maximumTrial.ES ?? maximumTrial.SUST) >= target ? Math.ceil(high * 100) / 100 : null
   })() : null
   return {
     current: actual ?? (course.evaluaciones.some((item) => item.nota !== null) ? intraluScore(course, formula, {}, false) : null),
-    projected: ordinary,
+    projected: Math.trunc((ordinary + Number.EPSILON) * 10) / 10,
     maximum,
     withSubstitute,
     substituteUsed: substitute !== undefined && (formula.sustitutorio.soloSiMejora ? withSubstitute > ordinary : true),
     requiredCode: missing[0] ?? null,
     required,
     achievable: maximum >= target,
-    finalGrade: final,
-    passed: round(final, formula.reglaRedondeoFinal) >= target,
+    finalGrade: Math.trunc((final + Number.EPSILON) * 10) / 10,
+    passed: round(Math.trunc((final + Number.EPSILON) * 10) / 10, formula.reglaRedondeoFinal) >= target,
   }
 }
 

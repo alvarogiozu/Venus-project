@@ -67,7 +67,14 @@ export interface ImportedPeriod {
   promedioAcumulado?: number | null
   kpis?: PeriodKpis
   horarioSemanal?: WeeklyScheduleBlock[]
+  horarioEstado?: "ready" | "table-not-found" | "no-recognized-blocks"
   warningCount?: number
+}
+
+export type ScheduleStatus = NonNullable<ImportedPeriod["horarioEstado"]>
+
+export function isScheduleStatus(value: unknown): value is ScheduleStatus {
+  return value === "ready" || value === "table-not-found" || value === "no-recognized-blocks"
 }
 
 export interface ImportPayload {
@@ -106,6 +113,7 @@ export interface CourseFormula {
   sistema: string
   componentes: FormulaComponent[]
   rawFormulas?: { practicas?: string; teoria?: string; laboratorio?: string }
+  interpretationError?: string
   sustitutorio: {
     habilitado: boolean
     reemplazaCodigos: string[]
@@ -304,6 +312,7 @@ export function validateImportPayload(input: unknown): ValidationResult<ImportPa
       ...(promedioAcumulado !== undefined ? { promedioAcumulado } : {}),
       ...(kpis ? { kpis } : {}),
       ...(horarioSemanal ? { horarioSemanal } : {}),
+      ...(isScheduleStatus(rawPeriod.horarioEstado) ? { horarioEstado: rawPeriod.horarioEstado } : {}),
       ...(Number.isInteger(rawPeriod.warningCount) && Number(rawPeriod.warningCount) >= 0 ? { warningCount: Number(rawPeriod.warningCount) } : {}),
     }]
   })

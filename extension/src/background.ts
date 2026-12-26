@@ -86,6 +86,59 @@ chrome.runtime.onConnectExternal.addListener((port: any) => {
   })
 })
 
+chrome.runtime.onConnect.addListener((port: any) => {
+  if (port.name !== "POPUP_INTRALU") return
+  let requestId: string | undefined
+  let tabId: number | undefined
+  let cancelled = false
+  const cancelRead = () => {
+    cancelled = true
+    if (requestId && tabId !== undefined) {
+      void chrome.scripting.executeScript({
+        target: { tabId },
+        world: "ISOLATED",
+        func: (id: string) => window.postMessage({ source: "VENUS_NOTAS", type: "CANCEL_IMPORT", requestId: id }, location.origin),
+        args: [requestId],
+      }).catch(() => undefined)
+    }
+  }
+
+  port.onMessage.addListener(async (message: any) => {
+    if (message?.type === "CANCEL_POPUP_IMPORT") { cancelRead(); return }
+    if (message?.type !== "DOWNLOAD_ACTIVE_INTRALU" || typeof message.requestId !== "string" || requestId) return
+    requestId = message.requestId
+    try {
+      const permission = await chrome.permissions.contains({ origins: ["https://alumnos.uni.edu.pe/*"] })
+      if (cancelled) return
+      if (!permission) throw new Error("PERMISSION_REQUIRED")
+      const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true })
+      if (cancelled) return
+      const tab = tabs[0]
+      if (!tab?.id || !tab.url?.startsWith("https://alumnos.uni.edu.pe/informacion-academica/cursos")) throw new Error("INTRALU_TAB_REQUIRED")
+      tabId = tab.id
+      const results = await chrome.scripting.executeScript({ target: { tabId }, world: "ISOLATED", func: collectIntraluImport, args: ["current", requestId] })
+      if (cancelled) return
+      const payload = results?.[0]?.result
+      if (!payload || payload.schemaVersion !== 1 || payload.origen !== "extension" || !Array.isArray(payload.periodos)) throw new Error("IMPORT_FAILED")
+      port.postMessage({ type: "POPUP_IMPORT_COMPLETE", requestId, ok: true, payload })
+    } catch (error) {
+      if (cancelled) return
+      const code = error instanceof Error && ["PERMISSION_REQUIRED", "INTRALU_TAB_REQUIRED", "SESSION_EXPIRED", "CSRF_EXPIRED", "HTML_UNRECOGNIZED"].includes(error.message) ? error.message : "IMPORT_FAILED"
+      const messages: Record<string, string> = {
+        PERMISSION_REQUIRED: "Concede el permiso opcional desde el popup.",
+        INTRALU_TAB_REQUIRED: "Abre la página de cursos de Intralú en esta pestaña.",
+        SESSION_EXPIRED: "La sesión de Intralú expiró. Vuelve a iniciar sesión manualmente.",
+        CSRF_EXPIRED: "La validación de Intralú expiró. Recarga la página e inténtalo de nuevo.",
+        HTML_UNRECOGNIZED: "La estructura de cursos de Intralú no coincide con el contrato esperado.",
+        IMPORT_FAILED: "No se pudo completar la lectura. Puedes volver a intentarlo.",
+      }
+      port.postMessage({ type: "POPUP_IMPORT_COMPLETE", requestId, ok: false, code, message: messages[code] })
+    }
+  })
+
+  port.onDisconnect.addListener(cancelRead)
+})
+
 chrome.runtime.onMessage.addListener((message: any, _sender: any, sendResponse: (value: unknown) => void) => {
   if (message?.type === "LOCAL_IMPORT_PROGRESS" && typeof message.requestId === "string") {
     const active = imports.get(message.requestId)

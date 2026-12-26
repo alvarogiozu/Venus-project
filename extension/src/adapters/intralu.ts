@@ -156,8 +156,8 @@ export async function collectIntraluImport(scope: IntraluScope, requestId: strin
   }
 
   const parseSchedule = (documentNode: Document) => {
-    const table = documentNode.querySelector("div.table-responsive table.table.table-bordered.table-hover")
-    if (!table) return [] as Array<Record<string, string>>
+    const table = documentNode.querySelector("div.table-responsive table.table.table-bordered.table-hover") ?? documentNode.querySelector("table.table-bordered.table-hover")
+    if (!table) return { blocks: [] as Array<Record<string, string>>, status: "table-not-found" }
     const rows = [...table.querySelectorAll("tr")]
     const matrix: Array<Array<HTMLTableCellElement | undefined>> = []
     const starts: Array<{ cell: HTMLTableCellElement; row: number; column: number; rowSpan: number; colSpan: number }> = []
@@ -194,7 +194,7 @@ export async function collectIntraluImport(scope: IntraluScope, requestId: strin
         blocks.push({ codigoCurso: match[1].toUpperCase(), seccion: match[2].toUpperCase(), tipoSesion: match[3].toUpperCase(), aula: (match[4] ?? "").trim(), dia: day, ...(startTime ? { horaInicio: startTime } : {}), ...(endTime ? { horaFin: endTime } : {}) })
       }
     }
-    return blocks
+    return { blocks, status: blocks.length ? "ready" : "no-recognized-blocks" }
   }
 
   const parseCourseRows = (documentNode: Document, codper: string) => {
@@ -232,6 +232,10 @@ export async function collectIntraluImport(scope: IntraluScope, requestId: strin
     if (/EXAMEN\s+PARCIAL|\bEP\b/.test(desc) || camnot === 13) { code = "EP"; label = "Examen parcial"; type = "examen" }
     else if (/EXAMEN\s+FINAL|\bEF\b/.test(desc) || camnot === 14) { code = "EF"; label = "Examen final"; type = "examen" }
     else if (/EXAMEN\s+SUSTITUTORIO|SUSTI|\bES\b/.test(desc) || camnot === 15) { code = "ES"; label = "Examen sustitutorio"; type = "sustitutorio" }
+    else if (/MONOGRAFIA\s*(\d{1,2})/.test(desc)) {
+      const number = Number(desc.match(/MONOGRAFIA\s*(\d{1,2})/)?.[1])
+      code = `M${number}`; label = `Monografía ${number}`; type = "monografia"
+    }
     else {
       const ordinal = desc.match(/(?:PRACTICA|LABORATORIO|LAB|N)\s*(\d{1,2})/)
       const number = ordinal ? Number(ordinal[1]) : Number.isInteger(camnot) && camnot >= 1 && camnot <= 12 ? camnot : undefined
@@ -244,7 +248,8 @@ export async function collectIntraluImport(scope: IntraluScope, requestId: strin
     if (!code) return undefined
     const gradeText = typeof raw.nota === "string" || typeof raw.nota === "number" ? String(raw.nota).trim() : ""
     const gradeToken = normalized(gradeText)
-    const grade = gradeToken === "NSP" || gradeToken === "SD" || gradeToken === "" ? null : numberValue(gradeText)
+    const parsedGrade = gradeToken === "NSP" || gradeToken === "SD" || gradeToken === "" ? null : numberValue(gradeText)
+    const grade = parsedGrade === 0 ? null : parsedGrade
     const claim = typeof raw.reclamo === "string" || typeof raw.reclamo === "number" ? numberValue(raw.reclamo) : null
     const flag = typeof raw.flgnot === "boolean" ? raw.flgnot : typeof raw.flgnot === "string" ? raw.flgnot.toLowerCase() === "true" : undefined
     return {
@@ -292,7 +297,7 @@ export async function collectIntraluImport(scope: IntraluScope, requestId: strin
       if (controller.signal.aborted) throw new Error("IMPORT_CANCELLED")
       let periodWarnings = 0
       const mappedCourses: Array<Record<string, unknown>> = courseRows.map((course) => {
-        const matchingSchedule = weeklySchedule.filter((block) => block.codigoCurso === course.codcur && block.seccion === course.seccion).map((block) => ({ dia: block.dia, horaInicio: block.horaInicio, horaFin: block.horaFin, aula: block.aula }))
+        const matchingSchedule = weeklySchedule.blocks.filter((block) => block.codigoCurso === course.codcur && block.seccion === course.seccion).map((block) => ({ dia: block.dia, horaInicio: block.horaInicio, horaFin: block.horaFin, aula: block.aula }))
         const condition = normalized(course.condicion)
         const status = /RETIR|ABANDON/.test(condition) ? "retirado" : course.nota === null ? "cursando" : course.nota >= 11 ? "aprobado" : "desaprobado"
         return {
@@ -354,8 +359,8 @@ export async function collectIntraluImport(scope: IntraluScope, requestId: strin
         }
       }))
       const kpis = parseKpis(periodDocument)
-      const schedule = weeklySchedule.map((block) => ({ codigoCurso: block.codigoCurso, seccion: block.seccion, tipoSesion: block.tipoSesion, aula: block.aula, dia: block.dia, horaInicio: block.horaInicio, horaFin: block.horaFin }))
-      periods.push({ periodo: codper, cursos: mappedCourses, kpis, horarioSemanal: schedule, warningCount: periodWarnings })
+      const schedule = weeklySchedule.blocks.map((block) => ({ codigoCurso: block.codigoCurso, seccion: block.seccion, tipoSesion: block.tipoSesion, aula: block.aula, dia: block.dia, horaInicio: block.horaInicio, horaFin: block.horaFin }))
+      periods.push({ periodo: codper, cursos: mappedCourses, kpis, horarioSemanal: schedule, horarioEstado: weeklySchedule.status, warningCount: periodWarnings })
     }
 
     return { schemaVersion: 1, origen: "extension", fechaCaptura: new Date().toISOString(), periodoActual: selected, periodos: periods }

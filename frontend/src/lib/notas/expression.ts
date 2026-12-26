@@ -13,6 +13,21 @@ export class FormulaSyntaxError extends Error {
 
 function tokenize(source: string): Token[] {
   if (source.length > 2000) throw new FormulaSyntaxError("La fórmula excede el tamaño permitido.")
+  source = source.trim()
+    .replace(/^[A-Z_][A-Z0-9_]*\s*=\s*/i, "")
+    .replace(/[×]/g, "*").replace(/[÷]/g, "/").replace(/[−–]/g, "-")
+    .replace(/[\[\{]/g, "(").replace(/[\]\}]/g, ")")
+    .replace(/[;.]\s*$/, "")
+  let functionDepth = 0
+  const decimalNormalized: string[] = []
+  for (let cursor = 0; cursor < source.length; cursor += 1) {
+    const character = source[cursor]
+    if (character === "(" && /(?:MIN|MAX)\s*$/i.test(source.slice(0, cursor))) functionDepth += 1
+    else if (character === ")" && functionDepth > 0) functionDepth -= 1
+    if (character === "," && functionDepth === 0 && /\d/.test(source[cursor - 1] ?? "") && /\d/.test(source[cursor + 1] ?? "")) decimalNormalized.push(".")
+    else decimalNormalized.push(character)
+  }
+  source = decimalNormalized.join("")
   const tokens: Token[] = []
   let index = 0
   while (index < source.length) {
@@ -48,6 +63,14 @@ function tokenize(source: string): Token[] {
       continue
     }
     throw new FormulaSyntaxError(`Carácter no permitido en la fórmula: ${character}`)
+  }
+  for (let cursor = 1; cursor < tokens.length; cursor += 1) {
+    const previous = tokens[cursor - 1]
+    const next = tokens[cursor]
+    const previousCanEnd = previous.type === "number" || previous.type === "identifier" || previous.value === ")"
+    const nextCanStart = next.type === "number" || next.type === "identifier" || next.value === "("
+    const isFunctionCall = previous.type === "identifier" && (previous.value === "MIN" || previous.value === "MAX") && next.value === "("
+    if (previousCanEnd && nextCanStart && !isFunctionCall && !(previous.type === "number" && next.type === "number")) tokens.splice(cursor++, 0, { type: "operator", value: "*" })
   }
   tokens.push({ type: "eof", value: "" })
   return tokens

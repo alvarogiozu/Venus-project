@@ -53,6 +53,16 @@ export async function saveSimulation(simulation: CourseSimulation): Promise<void
   })
 }
 
+export async function deleteSimulation(code: string): Promise<void> {
+  const db = await openDatabase()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORES.simulations, "readwrite")
+    tx.objectStore(STORES.simulations).delete(code)
+    tx.oncomplete = () => { db.close(); resolve() }
+    tx.onerror = () => { db.close(); reject(tx.error ?? new Error("No se pudo restaurar la simulación.")) }
+  })
+}
+
 export async function clearLocalState(): Promise<void> {
   const db = await openDatabase()
   await new Promise<void>((resolve, reject) => {

@@ -92,7 +92,7 @@ describe("motor de simulación y parser locales", () => {
     const result = simulateCourse(imported, intraluFormula)
     expect(intraluFormula.origen).toBe("intralu")
     expect(result.current).toBe(14.2)
-    expect(result.projected).toBe(14.75)
+    expect(result.projected).toBe(14.7)
   })
 
   it("simula FB403 con sustitutorio y conserva el reclamo como dato separado", () => {

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { collectIntraluImport } from "../src/adapters/intralu"
 
-const syntheticHtml = readFileSync(new URL("./fixtures/intralu-courses.html", import.meta.url), "utf8")
+const syntheticHtml = readFileSync(resolve(process.cwd(), "tests/fixtures/intralu-courses.html"), "utf8")
 
 const jsonResponse = (value: unknown, status = 200) => ({
   ok: status >= 200 && status < 300,
@@ -44,15 +45,46 @@ describe("adaptador real de Intralú", () => {
     const course = payload.periodos[0].cursos[0] as { nombre: string; rawFormulas: { teoria: string }; evaluaciones: Array<{ codigo: string; reclamo?: number }>; asistencia: { cantidadAsistencias: number } }
     expect(payload.periodoActual).toBe("20262")
     expect(payload.periodos[0].kpis).toMatchObject({ promedioPeriodo: 12.883, creditosLlevados: 18 })
+    expect(payload.periodos[0].horarioEstado).toBe("ready")
     expect(course.nombre).toBe("ECONOMÍA GENERAL")
     expect(course.rawFormulas.teoria).toContain("2.EF")
     expect(course.evaluaciones[0]).toMatchObject({ codigo: "N1", reclamo: 15 })
     expect(course.asistencia.cantidadAsistencias).toBe(32)
-    expect(payload.periodos[0].horarioSemanal).toContainEqual(expect.objectContaining({ dia: "MIÉRCOLES", horaInicio: "07:00", horaFin: "08:00" }))
+    expect(payload.periodos[0].horarioSemanal).toContainEqual(expect.objectContaining({ dia: "MIÉRCOLES", horaInicio: "07:00", horaFin: "09:00" }))
     expect(notesRequest?.credentials).toBe("same-origin")
     expect((notesRequest?.headers as Record<string, string>)?.["X-XSRF-TOKEN"]).toBe("SYNTHETIC_CSRF_SENTINEL")
     expect(JSON.stringify(payload)).not.toContain("SYNTHETIC_PRIVATE_SENTINEL")
     expect(JSON.stringify(payload)).not.toMatch(/anonimo|nrodoc|examen|XSRF-TOKEN|SYNTHETIC_CSRF_SENTINEL/i)
+  })
+
+  it("maps MONOGRAFIA 1 to M1 without forwarding non-academic fields", async () => {
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith("/informacion-academica/cursos")) return { ...jsonResponse({}), text: async () => syntheticHtml } as Response
+      if (url.endsWith("/notas")) return jsonResponse({ data: [{ camnot: 5, descripcion: "MONOGRAFIA 1", nota: "15", nrodoc: "SYNTHETIC_DISCARD", anonimo: "SYNTHETIC_DISCARD", examen: "SYNTHETIC_DISCARD" }] }) as Response
+      return jsonResponse({ estadisticas: { cantidad_clases: 1, cantidad_clases_registradas: 1, cantidad_asistencias: 1 } }) as Response
+    })
+    installEnvironment(fetcher as typeof fetch)
+    const payload = await collectIntraluImport("current", "synthetic-monograph")
+    const evaluations = (payload.periodos[0].cursos[0] as { evaluaciones: Array<{ codigo: string }> }).evaluaciones
+    expect(evaluations).toContainEqual(expect.objectContaining({ codigo: "M1" }))
+    expect(JSON.stringify(payload)).not.toMatch(/nrodoc|anonimo|examen|SYNTHETIC_DISCARD/i)
+  })
+
+  it("marks zero-valued unrendered evaluations as pending", async () => {
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith("/informacion-academica/cursos")) return { ...jsonResponse({}), text: async () => syntheticHtml } as Response
+      if (url.endsWith("/notas")) return jsonResponse({ data: [{ camnot: 2, descripcion: "PRACTICA 2", nota: "0" }, { camnot: 15, descripcion: "EXAMEN SUSTITUTORIO", nota: "0" }] }) as Response
+      return jsonResponse({ estadisticas: { cantidad_clases: 1, cantidad_clases_registradas: 1, cantidad_asistencias: 1 } }) as Response
+    })
+    installEnvironment(fetcher as typeof fetch)
+    const payload = await collectIntraluImport("current", "synthetic-pending")
+    const evaluations = (payload.periodos[0].cursos[0] as { evaluaciones: Array<{ codigo: string; nota: number | null; estado: string }> }).evaluaciones
+    expect(evaluations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ codigo: "N2", nota: null, estado: "pendiente" }),
+      expect.objectContaining({ codigo: "ES", nota: null, estado: "pendiente" }),
+    ]))
   })
 
   it("conserva el curso del listado y añade warning cuando falla el detalle", async () => {

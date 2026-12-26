@@ -4,6 +4,7 @@ const statusNode = document.querySelector<HTMLElement>("#status")!
 const readButton = document.querySelector<HTMLButtonElement>("#read")!
 const cancelButton = document.querySelector<HTMLButtonElement>("#cancel")!
 let activeRequestId: string | null = null
+let activePort: any = null
 
 function downloadPayload(payload: unknown) {
   const serialized = JSON.stringify(payload, null, 2) ?? "null"
@@ -33,16 +34,28 @@ readButton.addEventListener("click", () => {
       activeRequestId = crypto.randomUUID()
       cancelButton.hidden = false
       statusNode.textContent = "Leyendo el periodo actual en la pestaña de Intralú…"
-      chrome.runtime.sendMessage({ type: "DOWNLOAD_ACTIVE_INTRALU", requestId: activeRequestId }, (result: { ok?: boolean; payload?: unknown; message?: string } | undefined) => {
-        if (chrome.runtime.lastError) statusNode.textContent = "No se pudo contactar el adaptador de Intralú."
-        else if (result?.ok && result.payload) {
+      const requestId = activeRequestId
+      activePort = chrome.runtime.connect({ name: "POPUP_INTRALU" })
+      activePort.onMessage.addListener((result: { type?: string; requestId?: string; ok?: boolean; payload?: unknown; message?: string }) => {
+        if (result.requestId !== requestId || result.type !== "POPUP_IMPORT_COMPLETE") return
+        if (result?.ok && result.payload) {
           downloadPayload(result.payload)
           statusNode.textContent = "Se descargó el JSON local del periodo actual."
         } else statusNode.textContent = result?.message ?? "No se pudo completar la lectura."
         activeRequestId = null
+        activePort = null
         cancelButton.hidden = true
         readButton.disabled = false
       })
+      activePort.onDisconnect.addListener(() => {
+        if (activeRequestId !== requestId) return
+        activeRequestId = null
+        activePort = null
+        cancelButton.hidden = true
+        readButton.disabled = false
+        statusNode.textContent = "La lectura se canceló al cerrar el popup. No se guardó nada en Venus."
+      })
+      activePort.postMessage({ type: "DOWNLOAD_ACTIVE_INTRALU", requestId })
     })
   })
 })
@@ -50,7 +63,7 @@ readButton.addEventListener("click", () => {
 cancelButton.addEventListener("click", () => {
   if (!activeRequestId) return
   statusNode.textContent = "Cancelando lectura…"
-  chrome.runtime.sendMessage({ type: "CANCEL_POPUP_IMPORT", requestId: activeRequestId })
+  activePort?.postMessage({ type: "CANCEL_POPUP_IMPORT", requestId: activeRequestId })
 })
 
 document.querySelector<HTMLButtonElement>("#demo")!.addEventListener("click", () => {

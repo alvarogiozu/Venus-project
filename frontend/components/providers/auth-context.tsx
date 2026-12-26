@@ -78,6 +78,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         perfilEnVuelo = (async () => {
             try {
                 const profile = await apiService.getProfile(token);
+                tokenPerfilCargado.current = token;
                 setUser(profile);
                 if (typeof window !== 'undefined') {
                     guardarLocal('user', JSON.stringify(profile));
@@ -93,7 +94,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     if (typeof window !== 'undefined') {
                         const cached = localStorage.getItem('user');
                         if (cached) {
-                            try { setUser(JSON.parse(cached)); } catch { setUser(null); }
+                            try { setUser(JSON.parse(cached)); tokenPerfilCargado.current = token; } catch { setUser(null); }
                             return;
                         }
                     }
@@ -159,8 +160,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 // TOKEN_REFRESHED solo renueva el token (al volver a la
                 // pestaña o tras expirar): el perfil ya está cargado y no
                 // debe re-pedirse a la red.
-                if (event !== "TOKEN_REFRESHED") {
-                    await fetchProfile(session.access_token);
+                if (tokenPerfilCargado.current !== session.access_token) {
+                    if (event === "TOKEN_REFRESHED" && tokenPerfilCargado.current) {
+                        tokenPerfilCargado.current = session.access_token;
+                    } else {
+                        await fetchProfile(session.access_token);
+                    }
                 }
             } else {
                 tokenPerfilCargado.current = null;
